@@ -1,18 +1,19 @@
 ; ============================================
-; NovaOS v0.2 - Terminal + Memory Allocator
+; NovaOS v0.3 - Terminal + Memory Allocator + Scheduler
 ; Boot Screen -> Login -> Terminal
-;   Commands: HELP, EXIT, ALLOC <n>, FREE <n>, MEM
+;   Commands: HELP, EXIT, ALLOC <n>, FREE <n>, MEM, RUN
 ; Target: EMU8086 (16-bit, DOS interrupts)
 ; ============================================
 
 .MODEL SMALL
 .STACK 100h
 
-MEM_SIZE EQU 64        ; simulated memory = 64 blocks
+MEM_SIZE   EQU 64        ; simulated memory = 64 blocks
+BURST      EQU 5         ; work units each task needs to finish
 
 .DATA
     ; ---- Boot screen text ----
-    msgBoot1     DB "NovaOS v0.2", 13, 10, "$"
+    msgBoot1     DB "NovaOS v0.3", 13, 10, "$"
     msgBoot2     DB "Loading...", 13, 10, "$"
     msgBoot3     DB "Checking Memory...", 13, 10, "$"
     msgBoot4     DB "Boot Successful.", 13, 10, 13, 10, "$"
@@ -41,6 +42,7 @@ MEM_SIZE EQU 64        ; simulated memory = 64 blocks
                  DB "  ALLOC <n>   - allocate n blocks of memory", 13, 10
                  DB "  FREE <n>    - free n blocks of memory", 13, 10
                  DB "  MEM         - show memory map", 13, 10
+                 DB "  RUN         - run the round-robin scheduler", 13, 10
                  DB "  EXIT        - shut down NovaOS", 13, 10, "$"
     msgUnknown   DB 13, 10, "Kernel Error: Unrecognized command.", 13, 10, "$"
     msgShutdown  DB 13, 10, "Saving session...", 13, 10
@@ -55,6 +57,7 @@ MEM_SIZE EQU 64        ; simulated memory = 64 blocks
     cmdAlloc     DB "ALLOC$"
     cmdFree      DB "FREE$"
     cmdMem       DB "MEM$"
+    cmdRun       DB "RUN$"
 
     argPtr       DW 0
     emptyStr     DB "$"
@@ -69,6 +72,25 @@ MEM_SIZE EQU 64        ; simulated memory = 64 blocks
     msgMemHeader DB 13, 10, "Memory Map (64 blocks):", 13, 10, "$"
     msgUsedLabel DB 13, 10, "Used: $"
     msgFreeLabel DB "   Free: $"
+
+    ; ---- Scheduler ----
+    taskRemain     DB 5, 5, 5          ; remaining work units, one per task
+    taskName1      DB "Clock$"
+    taskName2      DB "Calculator$"
+    taskName3      DB "Editor$"
+    taskNamePtrs   DW OFFSET taskName1, OFFSET taskName2, OFFSET taskName3
+
+    msgSchedHeader   DB 13, 10, "Starting Round-Robin Scheduler (quantum = 1 unit, burst = 5 units each)", 13, 10, "$"
+    msgProcTableHead DB 13, 10, "Initial Process Table:", 13, 10, "$"
+    msgPidLabel      DB "  PID $"
+    msgDashLabel     DB " - $"
+    msgReadyLabel    DB " - Status: Ready - Burst: $"
+    msgNL            DB 13, 10, "$"
+    msgRunning       DB 13, 10, "Running PID $"
+    msgTaskOpen      DB " ($"
+    msgRemainLabel   DB ")  Remaining: $"
+    msgTaskFinished  DB "  <- finished!$"
+    msgAllDone       DB 13, 10, 13, 10, "All processes completed. Scheduler finished.", 13, 10, "$"
 
 .CODE
 MAIN PROC
@@ -316,9 +338,9 @@ ALLOC_MEM PROC
     CMP CX, MEM_SIZE
     JG ALLOC_BAD
 
-    XOR SI, SI      ; scan index
-    XOR DX, DX      ; current run length
-    XOR BX, BX      ; run start index
+    XOR SI, SI
+    XOR DX, DX
+    XOR BX, BX
 
 ALLOC_SCAN_LOOP:
     CMP SI, MEM_SIZE
@@ -378,8 +400,7 @@ ALLOC_MEM ENDP
 ; ============================================
 ; FREE_MEM: CX = number of blocks to free
 ; (simplification: frees the first matching run
-;  of CX contiguous occupied blocks it finds -
-;  it does not track individual allocations)
+;  of CX contiguous occupied blocks it finds)
 ; ============================================
 FREE_MEM PROC
     PUSH AX
@@ -454,7 +475,6 @@ FREE_MEM ENDP
 
 ; ============================================
 ; PRINT_MEM_BAR: prints the 64-block memory map
-; as a bar of # (occupied) and . (free)
 ; ============================================
 PRINT_MEM_BAR PROC
     PUSH AX
@@ -468,7 +488,7 @@ PRINT_MEM_BAR PROC
     INT 21h
 
     XOR SI, SI
-    XOR CX, CX      ; used-block counter
+    XOR CX, CX
 
 PRINT_BAR_LOOP:
     CMP SI, MEM_SIZE
@@ -526,6 +546,166 @@ PRINT_MEM_BAR ENDP
 
 
 ; ============================================
+; PRINT_PROCESS_TABLE: shows PID/Name/Status/Burst
+; for all 3 tasks before scheduling starts
+; ============================================
+PRINT_PROCESS_TABLE PROC
+    PUSH AX
+    PUSH BX
+    PUSH DX
+    PUSH SI
+
+    LEA DX, msgProcTableHead
+    MOV AH, 09h
+    INT 21h
+
+    MOV BX, 0
+PPT_LOOP:
+    CMP BX, 3
+    JGE PPT_DONE
+
+    LEA DX, msgPidLabel
+    MOV AH, 09h
+    INT 21h
+
+    MOV AX, BX
+    INC AX
+    CALL PRINT_NUM
+
+    LEA DX, msgDashLabel
+    MOV AH, 09h
+    INT 21h
+
+    PUSH BX
+    SHL BX, 1
+    MOV SI, taskNamePtrs[BX]
+    POP BX
+    MOV DX, SI
+    MOV AH, 09h
+    INT 21h
+
+    LEA DX, msgReadyLabel
+    MOV AH, 09h
+    INT 21h
+
+    MOV AX, BURST
+    CALL PRINT_NUM
+
+    LEA DX, msgNL
+    MOV AH, 09h
+    INT 21h
+
+    INC BX
+    JMP PPT_LOOP
+
+PPT_DONE:
+    POP SI
+    POP DX
+    POP BX
+    POP AX
+    RET
+PRINT_PROCESS_TABLE ENDP
+
+
+; ============================================
+; SCHEDULER_RUN: round-robin over 3 tasks,
+; 1 unit of work per turn, until all finish
+; ============================================
+SCHEDULER_RUN PROC
+    PUSH AX
+    PUSH BX
+    PUSH CX
+    PUSH DX
+    PUSH SI
+    PUSH DI
+
+    MOV taskRemain[0], BURST
+    MOV taskRemain[1], BURST
+    MOV taskRemain[2], BURST
+
+    LEA DX, msgSchedHeader
+    MOV AH, 09h
+    INT 21h
+
+    CALL PRINT_PROCESS_TABLE
+
+SCHED_LOOP:
+    MOV AL, taskRemain[0]
+    ADD AL, taskRemain[1]
+    ADD AL, taskRemain[2]
+    CMP AL, 0
+    JE SCHED_DONE
+
+    MOV BX, 0
+SCHED_TASK_LOOP:
+    CMP BX, 3
+    JGE SCHED_LOOP
+
+    MOV DI, BX
+    MOV AL, taskRemain[DI]
+    CMP AL, 0
+    JE SCHED_SKIP_TASK
+
+    DEC taskRemain[DI]
+
+    LEA DX, msgRunning
+    MOV AH, 09h
+    INT 21h
+
+    MOV AX, BX
+    INC AX
+    CALL PRINT_NUM
+
+    LEA DX, msgTaskOpen
+    MOV AH, 09h
+    INT 21h
+
+    PUSH BX
+    SHL BX, 1
+    MOV SI, taskNamePtrs[BX]
+    POP BX
+    MOV DX, SI
+    MOV AH, 09h
+    INT 21h
+
+    LEA DX, msgRemainLabel
+    MOV AH, 09h
+    INT 21h
+
+    MOV AL, taskRemain[DI]
+    MOV AH, 0
+    CALL PRINT_NUM
+
+    CMP taskRemain[DI], 0
+    JNE SCHED_NEXT_TASK
+    LEA DX, msgTaskFinished
+    MOV AH, 09h
+    INT 21h
+
+SCHED_NEXT_TASK:
+    INC BX
+    JMP SCHED_TASK_LOOP
+
+SCHED_SKIP_TASK:
+    INC BX
+    JMP SCHED_TASK_LOOP
+
+SCHED_DONE:
+    LEA DX, msgAllDone
+    MOV AH, 09h
+    INT 21h
+
+    POP DI
+    POP SI
+    POP DX
+    POP CX
+    POP BX
+    POP AX
+    RET
+SCHEDULER_RUN ENDP
+
+
+; ============================================
 ; TERMINAL_LOOP
 ; ============================================
 TERMINAL_LOOP PROC
@@ -538,18 +718,15 @@ TERM_READ:
     MOV AH, 0Ah
     INT 21h
 
-    ; null-terminate typed command with '$'
     LEA BX, cmdBuf
     MOV AL, [BX+1]
     MOV BH, 0
     MOV BL, AL
     MOV BYTE PTR [BX+cmdBuf+2], '$'
 
-    ; case-insensitive: uppercase everything typed
     LEA SI, cmdBuf+2
     CALL UPPER_CASE
 
-    ; split into command word + argument on first space
     LEA SI, cmdBuf+2
     MOV argPtr, OFFSET emptyStr
 
@@ -598,6 +775,12 @@ SPLIT_DONE:
     CMP AX, 1
     JE TERM_MEM
 
+    LEA SI, cmdBuf+2
+    LEA DI, cmdRun
+    CALL STRCMP
+    CMP AX, 1
+    JE TERM_RUN
+
     LEA DX, msgUnknown
     MOV AH, 09h
     INT 21h
@@ -627,6 +810,10 @@ TERM_FREE:
 
 TERM_MEM:
     CALL PRINT_MEM_BAR
+    JMP TERM_READ
+
+TERM_RUN:
+    CALL SCHEDULER_RUN
     JMP TERM_READ
 
 TERM_EXIT:
