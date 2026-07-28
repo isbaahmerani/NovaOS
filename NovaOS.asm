@@ -43,6 +43,7 @@ BURST      EQU 5         ; work units each task needs to finish
                  DB "  FREE <n>    - free n blocks of memory", 13, 10
                  DB "  MEM         - show memory map", 13, 10
                  DB "  RUN         - run the round-robin scheduler", 13, 10
+                 DB "  INFO        - show system information", 13, 10
                  DB "  EXIT        - shut down NovaOS", 13, 10, "$"
     msgUnknown   DB 13, 10, "Kernel Error: Unrecognized command.", 13, 10, "$"
     msgShutdown  DB 13, 10, "Saving session...", 13, 10
@@ -91,6 +92,21 @@ BURST      EQU 5         ; work units each task needs to finish
     msgRemainLabel   DB ")  Remaining: $"
     msgTaskFinished  DB "  <- finished!$"
     msgAllDone       DB 13, 10, 13, 10, "All processes completed. Scheduler finished.", 13, 10, "$"
+
+    ; ---- System Info ----
+    cmdInfo      DB "INFO$"
+    msgInfo      DB 13, 10
+                 DB "================================", 13, 10
+                 DB "           NovaOS v0.3", 13, 10
+                 DB "================================", 13, 10
+                 DB "Architecture : 8086 / 16-bit", 13, 10
+                 DB "Environment  : EMU8086", 13, 10
+                 DB "Memory       : 64 blocks", 13, 10
+                 DB "Allocator    : First-Fit", 13, 10
+                 DB "Scheduler    : Round-Robin", 13, 10
+                 DB "Quantum      : 1 unit", 13, 10
+                 DB "Processes    : 3 (Clock, Calculator, Editor)", 13, 10
+                 DB "================================", 13, 10, "$"
 
 .CODE
 MAIN PROC
@@ -781,6 +797,12 @@ SPLIT_DONE:
     CMP AX, 1
     JE TERM_RUN
 
+    LEA SI, cmdBuf+2
+    LEA DI, cmdInfo
+    CALL STRCMP
+    CMP AX, 1
+    JE TERM_INFO
+
     LEA DX, msgUnknown
     MOV AH, 09h
     INT 21h
@@ -814,6 +836,12 @@ TERM_MEM:
 
 TERM_RUN:
     CALL SCHEDULER_RUN
+    JMP TERM_READ
+
+TERM_INFO:
+    LEA DX, msgInfo
+    MOV AH, 09h
+    INT 21h
     JMP TERM_READ
 
 TERM_EXIT:
