@@ -21,7 +21,7 @@ I wanted to build something that went beyond typical coursework assignments — 
 | Command Terminal | Parses and dispatches typed commands | ✅ Done |
 | Memory Allocator | First-fit allocation with fragmentation tracking | ✅ Done |
 | Round-Robin Scheduler | Simulated multitasking between 3 tasks | ✅ Done |
-| File Manager | In-memory file create/delete/list | 📋 Planned |
+| System Info Panel | INFO command showing architecture, allocator, and scheduler details | ✅ Done |
 
 ---
 
@@ -36,7 +36,7 @@ Boot Sequence
      ▼
 Command Terminal ──┬── Memory Allocator
                     ├── Scheduler
-                    └── File Manager
+                    └── System Info
 ```
 
 ---
@@ -85,7 +85,7 @@ NovaOS/
 
 - [x] Real first-fit memory allocator with fragmentation stats
 - [x] Round-robin scheduler with visible task switching
-- [ ] In-memory file manager
+- [x] System info panel
 - [ ] v2.0: NASM + QEMU port with a real bootloader stage
 
 ---
